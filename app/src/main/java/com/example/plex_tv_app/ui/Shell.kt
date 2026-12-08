@@ -157,7 +157,9 @@ private sealed interface Page {
     data class Items(val title: String, val path: String, val focusKey: String? = null) : Page
 
     /** A movie or show's details screen. */
-    data class Details(val target: DetailsTarget) : Page
+    data class Details(val target: DetailsTarget) : Page {
+        val memory = DetailsMemory() // where you were on it, for coming Back
+    }
 }
 
 /** What the hold-OK menu was opened on. */
@@ -526,6 +528,7 @@ fun Shell(
                     DetailsScreen(
                         api = api,
                         target = top.target,
+                        memory = top.memory,
                         reloadToken = reloadToken,
                         onOpen = open,
                         onShuffle = { items, _ -> shuffle(items) },

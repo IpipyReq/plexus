@@ -859,9 +859,10 @@ internal fun TmdbRowView(
     tracked: Set<String> = emptySet(),
     onOpen: (PlexItem) -> Unit,
     onChosen: () -> Unit = {}, // OK on any card, before it opens
+    returnKey: String? = null, // on a title's page: Back from a title opened here highlights it again
 ) {
     var adding by remember { mutableStateOf<TmdbTitle?>(null) }
-    val rowState = rememberLazyListState()
+    val rowState = if (returnKey != null) returnRowState(returnKey) else rememberLazyListState()
     Column(modifier) {
         RowHeading(title, start = startPad)
         LazyRow(
@@ -889,6 +890,7 @@ internal fun TmdbRowView(
                     release = if (owned == null) releaseState(t) else null,
                     modifier = Modifier.width(118.dp * cardScale),
                     cardModifier = (if (i == 0 && firstCard != null) Modifier.focusRequester(firstCard) else Modifier)
+                        .let { m -> if (returnKey != null) m.returnSpot("$returnKey:${t.kind}:${t.plexId ?: t.id}") else m }
                         .glideIntoView(rowState, i),
                 ) {
                     onChosen()
@@ -1025,7 +1027,14 @@ private fun TmdbPanel(t: TmdbTitle, canManage: Boolean, onClose: () -> Unit, onA
  * service or TMDB), with what you already have marked.
  */
 @Composable
-internal fun MoreLikeThis(api: PlexServerApi, d: PlexDetails, modifier: Modifier, startPad: Dp, onOpen: (PlexItem) -> Unit) {
+internal fun MoreLikeThis(
+    api: PlexServerApi,
+    d: PlexDetails,
+    modifier: Modifier,
+    startPad: Dp,
+    onOpen: (PlexItem) -> Unit,
+    returnKey: String? = null,
+) {
     val settings = LocalSettings.current
     if (!settings.moreLikeThis || !settings.discoverReady || !settings.canDownload(api.canManage)) return
     val plex = LocalPlexDiscover.current
@@ -1073,6 +1082,7 @@ internal fun MoreLikeThis(api: PlexServerApi, d: PlexDetails, modifier: Modifier
             startPad = startPad,
             tracked = tracked,
             onOpen = onOpen,
+            returnKey = returnKey,
         )
         Spacer(Modifier.height(14.dp))
     }

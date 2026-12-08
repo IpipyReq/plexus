@@ -38,6 +38,7 @@ data class PlexItem(
     val addedAt: Long?, // when it was added to the library (seconds)
     val subtype: String? = null, // collections: what they hold, "movie" or "show"
     val quality: String? = null, // the best version's resolution, e.g. "4K", "1080p" (movies/episodes)
+    val audio: String? = null, // that version's sound, e.g. "Dolby Digital+ 5.1", "AAC Stereo"
 ) {
     /** Fully watched: a watched movie/episode, or a show/season with every episode watched. */
     val isWatched: Boolean
@@ -89,6 +90,7 @@ data class PlayVersion(
     val size: String?,
     val duration: Long?, // this file's length (ms); editions and cuts differ
     val quality: String?, // this file's resolution, as on PlexItem.quality
+    val audio: String?, // this file's sound, as on PlexItem.audio
 )
 
 /** A published review (Plex gets these from Rotten Tomatoes). */
@@ -799,6 +801,7 @@ class PlexServerApi(
                     size = bytes.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, "%.1f GB", it / 1_073_741_824.0) },
                     duration = media.longOrNull("duration") ?: edition.duration,
                     quality = qualityName(mediaHeight(media)),
+                    audio = audioName(media),
                 )
             }
         }
@@ -911,11 +914,48 @@ class PlexServerApi(
         addedAt = o.longOrNull("addedAt"),
         subtype = o.stringOrNull("subtype"),
         quality = qualityOf(o),
+        audio = (o.optJSONArray("Media") ?: JSONArray()).objects().maxByOrNull { mediaHeight(it) ?: 0 }?.let(::audioName),
     )
 
     /** The best of a movie or episode's versions, as Plex names resolutions: "4K", "1080p", "SD"... */
     private fun qualityOf(o: JSONObject): String? =
         qualityName((o.optJSONArray("Media") ?: JSONArray()).objects().mapNotNull(::mediaHeight).maxOrNull())
+
+    /**
+     * One version's sound as people know it: "Dolby TrueHD Atmos 7.1", "DTS-HD MA 5.1", "AAC Stereo".
+     * Atmos is only known when the server lists the file's tracks (a title's own page, not lists).
+     */
+    private fun audioName(m: JSONObject): String? {
+        val profile = m.stringOrNull("audioProfile")?.lowercase()
+        val codec = when (val c = m.stringOrNull("audioCodec")?.lowercase()) {
+            null -> null
+            "ac3" -> "Dolby Digital"
+            "eac3" -> "Dolby Digital+"
+            "truehd" -> "Dolby TrueHD"
+            "dca", "dts" -> when (profile) {
+                "ma" -> "DTS-HD MA"
+                "hra" -> "DTS-HD HRA"
+                "x" -> "DTS:X"
+                else -> "DTS"
+            }
+            "dca-ma" -> "DTS-HD MA"
+            else -> c.uppercase()
+        }
+        val tracks = (m.optJSONArray("Part")?.optJSONObject(0)?.optJSONArray("Stream") ?: JSONArray()).objects()
+            .filter { it.optInt("streamType") == 2 }
+        val atmos = tracks.any { t ->
+            listOfNotNull(t.stringOrNull("displayTitle"), t.stringOrNull("extendedDisplayTitle")).any { it.contains("Atmos", ignoreCase = true) }
+        }
+        val layout = when (val ch = m.intOrNull("audioChannels")) {
+            null -> null
+            1 -> "Mono"
+            2 -> "Stereo"
+            6 -> "5.1"
+            8 -> "7.1"
+            else -> "$ch ch"
+        }
+        return listOfNotNull(codec, "Atmos".takeIf { atmos }, layout).joinToString(" ").ifBlank { null }
+    }
 
     /** One version's resolution as a height: "4k" → 2160, "1080" → 1080, "sd" → 480. */
     private fun mediaHeight(m: JSONObject): Int? = when (val r = m.stringOrNull("videoResolution")?.lowercase()) {

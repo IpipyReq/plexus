@@ -2,6 +2,10 @@
 
 package com.example.plex_tv_app.ui
 
+import androidx.compose.runtime.staticCompositionLocalOf
+
+import androidx.compose.runtime.DisposableEffect
+
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
@@ -130,6 +134,64 @@ private fun FocusRequester.tryFocus(): Boolean {
  * - Shows: like a movie, with a row of seasons. A season (or episode) opens the episode view:
  *   season tabs and a sliding row of episodes; highlighting an episode swaps in its details.
  */
+/**
+ * Where you were on a title's page when you opened something from it (a cast member, a title in
+ * a row), and how far each row was scrolled. Kept by the Shell with the page, so Back returns
+ * to that spot; a fresh visit to the title gets a new one and starts on Play.
+ */
+class DetailsMemory {
+    internal var spot: String? = null // what to return to, set on the way out
+    internal var focused: String? = null // the spot highlighted now, if any
+    internal val requesters = mutableMapOf<String, FocusRequester>()
+    private val rows = mutableMapOf<String, LazyListState>()
+    internal fun rowState(key: String) = rows.getOrPut(key) { LazyListState() }
+}
+
+internal val LocalDetailsMemory = staticCompositionLocalOf<DetailsMemory?> { null }
+
+/** A row's scroll position, kept across going in and out of the page. */
+@Composable
+internal fun returnRowState(key: String): LazyListState =
+    LocalDetailsMemory.current?.rowState(key) ?: rememberLazyListState()
+
+/** On something that opens another page: Back from that page highlights it again. */
+@Composable
+internal fun Modifier.returnSpot(key: String): Modifier {
+    val memory = LocalDetailsMemory.current ?: return this
+    val requester = remember(key) { FocusRequester() }
+    DisposableEffect(key, requester) {
+        memory.requesters[key] = requester
+        onDispose { if (memory.requesters[key] === requester) memory.requesters.remove(key) }
+    }
+    return focusRequester(requester).onFocusChanged {
+        if (it.isFocused) memory.focused = key else if (memory.focused == key) memory.focused = null
+    }
+}
+
+/** Coming back to this page to a spot (so it shouldn't start on Play). Fixed for the visit. */
+@Composable
+private fun returningToSpot(): Boolean {
+    val memory = LocalDetailsMemory.current
+    return remember { memory?.spot != null }
+}
+
+/** Back on the page: highlight the spot you left from, once its row has loaded. */
+@Composable
+private fun ReturnToSpot(memory: DetailsMemory) {
+    LaunchedEffect(Unit) {
+        val key = memory.spot ?: return@LaunchedEffect
+        repeat(180) { // rows below load after the page, so allow them a few seconds
+            withFrameNanos { }
+            val r = memory.requesters[key]
+            if (r != null && runCatching { r.requestFocus() }.let { it.isSuccess && (it.getOrNull() as Any?) != false }) {
+                memory.spot = null
+                return@LaunchedEffect
+            }
+        }
+        memory.spot = null
+    }
+}
+
 @Composable
 fun DetailsScreen(
     api: PlexServerApi,
@@ -142,7 +204,11 @@ fun DetailsScreen(
     onShuffle: (items: List<PlexItem>, name: String) -> Unit,
     // A movie's chosen version (see the Version button); mediaIndex picks the file.
     onPlayVersion: (item: PlexItem, fromStart: Boolean, mediaIndex: Int) -> Unit = { item, fromStart, _ -> onPlay(item, fromStart) },
+    memory: DetailsMemory = remember { DetailsMemory() },
 ) {
+    // Opening something from this page remembers what was highlighted, for Back.
+    val openPerson = LocalOpenPerson.current
+    val onOpen: (PlexItem) -> Unit = { item -> memory.spot = memory.focused; onOpen(item) }
     var details by remember { mutableStateOf<PlexDetails?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(target.ratingKey, reloadToken) {
@@ -158,13 +224,18 @@ fun DetailsScreen(
 
     // The built-in focus scrolling is off here; rows and sections glide into view themselves
     // (see SmoothScroll.kt), which also keeps the title from being cut off.
-    CompositionLocalProvider(LocalBringIntoViewSpec provides NoAutoScroll) {
+    CompositionLocalProvider(
+        LocalBringIntoViewSpec provides NoAutoScroll,
+        LocalDetailsMemory provides memory,
+        LocalOpenPerson provides openPerson?.let { open -> { person -> memory.spot = memory.focused; open(person) } },
+    ) {
     Box(Modifier.fillMaxSize()) {
     Box(Modifier.bleedLeft(LocalNavInset.current).fillMaxSize().background(palette.background))
         val d = details
         when {
             d != null -> {
                 val logo by produceState<String?>(null, d.item.ratingKey) { value = api.logoUrlFor(d.item) }
+                ReturnToSpot(memory)
                 when (d.item.type) {
                     "collection" -> CollectionDetails(api, d, logo, reloadToken, onOpen, onPlay, onShuffle, onLongPress)
                     "show" -> {
@@ -263,7 +334,7 @@ private fun MovieDetails(
                     Facts(
                         date = dateText(current.releaseDate) ?: current.year?.toString(),
                         length = (version?.duration ?: current.duration)?.let(::lengthText),
-                        item = current.copy(quality = version?.quality ?: current.quality),
+                        item = current.copy(quality = version?.quality ?: current.quality, audio = version?.audio ?: current.audio),
                     )
                     d.tagline?.let {
                         Spacer(Modifier.height(10.dp))
@@ -332,7 +403,7 @@ private fun MovieDetails(
                             }
                         }
                     }
-                    RequestInitialFocus(play, focused)
+                    if (!returningToSpot()) RequestInitialFocus(play, focused)
                 }
 
                 if (d.cast.isNotEmpty()) {
@@ -447,7 +518,7 @@ private fun Extras(
     }
 
     related.forEach { row ->
-        val rowState = rememberLazyListState()
+        val rowState = returnRowState("row:${row.rowKey}")
         Column(Modifier.section(scroller)) {
             SectionTitle(row.title)
             LazyRow(
@@ -464,20 +535,20 @@ private fun Extras(
                         onClick = { onOpen(item) },
                         onLongClick = { restore -> onLongPress(item, restore) },
                         modifier = Modifier.width(118.dp),
-                        cardModifier = Modifier.glideIntoView(rowState, i),
+                        cardModifier = Modifier.returnSpot("row:${row.rowKey}:${item.ratingKey}").glideIntoView(rowState, i),
                     )
                 }
             }
         }
         Spacer(Modifier.height(14.dp))
     }
-    MoreLikeThis(api, d, Modifier.section(scroller), SidePad, onOpen)
+    MoreLikeThis(api, d, Modifier.section(scroller), SidePad, onOpen, returnKey = "more")
     Spacer(Modifier.height(40.dp))
 }
 
 @Composable
 private fun CastRow(d: PlexDetails) {
-    val state = rememberLazyListState()
+    val state = returnRowState("cast")
     val openPerson = LocalOpenPerson.current // selecting someone lists what else they're in
     LazyRow(
         state = state,
@@ -486,7 +557,7 @@ private fun CastRow(d: PlexDetails) {
     ) {
         itemsIndexed(d.cast.take(30)) { i, person ->
             Column(Modifier.width(92.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                CircleButton(onClick = { openPerson?.invoke(person) }, size = 68.dp, modifier = Modifier.glideIntoView(state, i)) {
+                CircleButton(onClick = { openPerson?.invoke(person) }, size = 68.dp, modifier = Modifier.returnSpot("cast:$i").glideIntoView(state, i)) {
                     Avatar(person.thumb, person.name, size = 68.dp)
                 }
                 Spacer(Modifier.height(8.dp))
@@ -714,7 +785,7 @@ private fun ShowOverview(
                         }
                     }
                     val returning = remember { lastSeasonFocus.containsKey(show.ratingKey) }
-                    if (!returning) RequestInitialFocus(play, focused)
+                    if (!returning) if (!returningToSpot()) RequestInitialFocus(play, focused)
                 }
 
                 val list = seasons.orEmpty()
@@ -857,7 +928,7 @@ private fun CollectionDetails(
                         }
                         PillButton("Shuffle", "⇄") { if (list.isNotEmpty()) onShuffle(list.shuffled(), collection.title) }
                     }
-                    RequestInitialFocus(play, focused)
+                    if (!returningToSpot()) RequestInitialFocus(play, focused)
                 }
                 Spacer(Modifier.height(16.dp))
                 rows.firstOrNull()?.let { (title, row) -> CollectionRow(api, title, row, onOpen, onLongPress) }
@@ -881,7 +952,7 @@ private fun CollectionRow(
     onOpen: (PlexItem) -> Unit,
     onLongPress: (PlexItem, () -> Unit) -> Unit,
 ) {
-    val rowState = rememberLazyListState()
+    val rowState = returnRowState("collection:$title")
     SectionTitle(title)
     LazyRow(
         state = rowState,
@@ -897,7 +968,7 @@ private fun CollectionRow(
                 onClick = { onOpen(item) },
                 onLongClick = { restore -> onLongPress(item, restore) },
                 modifier = Modifier.width(118.dp),
-                cardModifier = Modifier.glideIntoView(rowState, i),
+                cardModifier = Modifier.returnSpot("collection:$title:${item.ratingKey}").glideIntoView(rowState, i),
             )
         }
     }
@@ -953,6 +1024,7 @@ private fun ShowDetails(
     val holder = remember { FocusRequester() }
     val tabsState = rememberLazyListState()
     val initialDone = remember { mutableStateOf(false) }
+    if (returningToSpot()) initialDone.value = true // coming back to a spot below: don't start on Play
     val scroll = rememberScrollState()
     var onFirstScreen by remember { mutableStateOf(true) }
     LaunchedEffect(onFirstScreen) {
@@ -1482,7 +1554,7 @@ private fun Facts(date: String?, length: String?, item: PlexItem, showGenres: Bo
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         date?.let { Text(it, fontSize = 13.sp, color = palette.muted) }
         length?.let { Text(it, fontSize = 13.sp, color = palette.muted) }
-        listOfNotNull(item.quality, item.contentRating).forEach {
+        listOfNotNull(item.quality, item.audio, item.contentRating).forEach {
             Text(
                 it,
                 fontSize = 11.sp,
@@ -1501,7 +1573,7 @@ private fun Facts(date: String?, length: String?, item: PlexItem, showGenres: Bo
             }
         }
         if (showGenres && item.genres.isNotEmpty()) {
-            Text(item.genres.take(3).joinToString(", "), fontSize = 13.sp, color = palette.muted)
+            Text(item.genres.take(3).joinToString(", "), fontSize = 13.sp, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
