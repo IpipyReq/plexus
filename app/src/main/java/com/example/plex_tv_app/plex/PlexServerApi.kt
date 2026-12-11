@@ -246,22 +246,29 @@ class PlexServerApi(
 
     /** The rows Plex recommends for the Home screen, keeping only ones with movies/TV in them. */
     suspend fun homeHubs(): List<PlexHub> {
-        val hubs = container(get("/hubs?count=20")).optJSONArray("Hub") ?: JSONArray()
-        return hubs.objects().mapNotNull { hub ->
+        val hubs = (container(get("/hubs?count=20")).optJSONArray("Hub") ?: JSONArray()).objects().map { hub ->
             val items = (hub.optJSONArray("Metadata") ?: JSONArray()).objects()
                 .map(::parseItem)
                 .filter { it.type in VIDEO_TYPES }
                 .distinctBy { it.ratingKey }
-            val id = hub.optString("hubIdentifier")
-            when {
-                items.isEmpty() -> null
-                // Plex's newer "Continue Watching" row mostly duplicates On Deck, so we drop it...
-                id.contains("continue", ignoreCase = true) -> null
-                // ...and show On Deck under the friendlier name instead.
-                id.contains("ondeck", ignoreCase = true) -> PlexHub(id, "Continue Watching", items)
-                else -> PlexHub(id, hub.optString("title"), items)
-            }
-        }
+            PlexHub(hub.optString("hubIdentifier"), hub.optString("title"), items)
+        }.filter { it.items.isNotEmpty() }
+        // Plex's "Continue Watching" row (part-watched movies and episodes) and On Deck (the next
+        // episode of shows you're watching) overlap but neither has everything, so they become one
+        // "Continue Watching" row: in-progress first, each show once. It keeps On Deck's id so a
+        // saved row order and style still apply.
+        fun isContinue(h: PlexHub) = h.id.contains("continue", ignoreCase = true)
+        fun isOnDeck(h: PlexHub) = h.id.contains("ondeck", ignoreCase = true)
+        val resume = hubs.filter { isContinue(it) || isOnDeck(it) }
+        if (resume.isEmpty()) return hubs
+        val merged = PlexHub(
+            id = (resume.firstOrNull(::isOnDeck) ?: resume.first()).id,
+            title = "Continue Watching",
+            items = resume.sortedBy { if (isContinue(it)) 0 else 1 }.flatMap { it.items }
+                .distinctBy { if (it.type == "episode") it.grandparentRatingKey ?: it.ratingKey else it.ratingKey },
+        )
+        val at = hubs.indexOf(resume.first())
+        return hubs.filterIndexed { i, h -> i < at && h !in resume } + merged + hubs.drop(at).filter { it !in resume }
     }
 
     /** Full details for a movie or show (cast, crew, tagline...). */

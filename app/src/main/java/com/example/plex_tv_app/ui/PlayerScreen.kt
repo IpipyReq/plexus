@@ -711,6 +711,7 @@ fun PlayerScreen(api: PlexServerApi, request: PlayRequest, onExit: () -> Unit) {
             },
     ) {
         // The picture.
+        val subtitleScale = androidx.compose.runtime.rememberUpdatedState(settings.subtitleSize.scale)
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -719,6 +720,13 @@ fun PlayerScreen(api: PlexServerApi, request: PlayRequest, onExit: () -> Unit) {
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
                     this.player = player
+                    // Added after the view's own listener, so these cues are the ones shown:
+                    // picture subtitles resized to Settings → Subtitles → Size.
+                    player.addListener(object : Player.Listener {
+                        override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+                            subtitleView?.setCues(scaledCues(cueGroup.cues, subtitleScale.value))
+                        }
+                    })
                 }
             },
             update = { view -> view.subtitleView?.let { styleSubtitles(it, settings) } },
@@ -860,6 +868,45 @@ private fun metadataFor(item: PlexItem): MediaMetadata = MediaMetadata.Builder()
 /** True when a track's language ([tag] like "en", or 3-letter [code] like "eng") is [want] (e.g. "en"). */
 private fun languageMatches(tag: String?, code: String?, want: String): Boolean =
     SubtitleStream(0, "", tag, code, null, null, false, null, -1).isIn(want)
+
+/**
+ * Picture subtitles (VobSub, PGS) are images, which the text size doesn't reach, so the images
+ * themselves are scaled, staying centred and keeping their bottom edge where it was.
+ */
+private fun scaledCues(cues: List<androidx.media3.common.text.Cue>, scale: Float): List<androidx.media3.common.text.Cue> {
+    if (scale == 1f) return cues
+    val unset = androidx.media3.common.text.Cue.DIMEN_UNSET
+    val start = androidx.media3.common.text.Cue.ANCHOR_TYPE_START
+    val middle = androidx.media3.common.text.Cue.ANCHOR_TYPE_MIDDLE
+    val end = androidx.media3.common.text.Cue.ANCHOR_TYPE_END
+    return cues.map { c ->
+        if (c.bitmap == null || c.size == unset) return@map c
+        val b = c.buildUpon()
+        val width = (c.size * scale).coerceAtMost(1f)
+        b.setSize(width)
+        if (c.position != unset) {
+            val centre = when (c.positionAnchor) {
+                middle -> c.position
+                end -> c.position - c.size / 2
+                else -> c.position + c.size / 2
+            }
+            b.setPosition((centre - width / 2).coerceIn(0f, 1f - width)).setPositionAnchor(start)
+        }
+        if (c.bitmapHeight != unset) {
+            val height = (c.bitmapHeight * scale).coerceAtMost(1f)
+            b.setBitmapHeight(height)
+            if (c.lineType == androidx.media3.common.text.Cue.LINE_TYPE_FRACTION && c.line != unset) {
+                val bottom = when (c.lineAnchor) {
+                    middle -> c.line + c.bitmapHeight / 2
+                    end -> c.line
+                    else -> c.line + c.bitmapHeight
+                }
+                b.setLine((bottom - height).coerceIn(0f, 1f - height), androidx.media3.common.text.Cue.LINE_TYPE_FRACTION).setLineAnchor(start)
+            }
+        }
+        b.build()
+    }
+}
 
 /** Settings → Subtitles: size, colour and background of subtitles the TV draws. */
 private fun styleSubtitles(view: SubtitleView, settings: AppSettings) {
