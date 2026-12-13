@@ -331,8 +331,10 @@ private fun MovieDetails(
                     TitleBlock(movie, logo, baseHeight = 80.dp)
                     Spacer(Modifier.height(12.dp))
                     // The chosen version's details: its edition's date and description, its file's length and quality.
+                    // The edition sits after the date, in the same grey, as on the cards.
                     Facts(
-                        date = dateText(current.releaseDate) ?: current.year?.toString(),
+                        date = listOfNotNull(dateText(current.releaseDate) ?: current.year?.toString(), current.editionTitle)
+                            .joinToString(" · ").ifBlank { null },
                         length = (version?.duration ?: current.duration)?.let(::lengthText),
                         item = current.copy(quality = version?.quality ?: current.quality, audio = version?.audio ?: current.audio),
                     )
@@ -871,6 +873,7 @@ private fun CollectionDetails(
     val entryFirst = if (collection.subtype == "show") shows + movies else movies + shows
     val next = entryFirst.firstOrNull { it.progress != null } ?: entryFirst.firstOrNull { !it.isWatched } ?: entryFirst.firstOrNull()
     val play = remember { FocusRequester() }
+    val firstTitle = remember { FocusRequester() }
     val focused = remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
     val scroller = remember(scroll) { SectionScroller(scroll) }
@@ -928,10 +931,20 @@ private fun CollectionDetails(
                         }
                         PillButton("Shuffle", "⇄") { if (list.isNotEmpty()) onShuffle(list.shuffled(), collection.title) }
                     }
-                    if (!returningToSpot()) RequestInitialFocus(play, focused)
+                    // A collection opens on its first title rather than Play.
+                    val returning = returningToSpot()
+                    LaunchedEffect(items != null) {
+                        if (returning || focused.value || items == null) return@LaunchedEffect
+                        fun tryFocus(r: FocusRequester) = runCatching { r.requestFocus() }.let { it.isSuccess && (it.getOrNull() as Any?) != false }
+                        repeat(6) {
+                            withFrameNanos { }
+                            if (tryFocus(firstTitle)) { focused.value = true; return@LaunchedEffect }
+                        }
+                        if (tryFocus(play)) focused.value = true // nothing in it: Play, as before
+                    }
                 }
                 Spacer(Modifier.height(16.dp))
-                rows.firstOrNull()?.let { (title, row) -> CollectionRow(api, title, row, onOpen, onLongPress) }
+                rows.firstOrNull()?.let { (title, row) -> CollectionRow(api, title, row, onOpen, onLongPress, firstTitle) }
             }
             // Second row (when the collection has both movies and shows) below the fold.
             rows.drop(1).forEach { (title, row) ->
@@ -951,6 +964,7 @@ private fun CollectionRow(
     items: List<PlexItem>,
     onOpen: (PlexItem) -> Unit,
     onLongPress: (PlexItem, () -> Unit) -> Unit,
+    first: FocusRequester? = null, // on the first title
 ) {
     val rowState = returnRowState("collection:$title")
     SectionTitle(title)
@@ -968,7 +982,8 @@ private fun CollectionRow(
                 onClick = { onOpen(item) },
                 onLongClick = { restore -> onLongPress(item, restore) },
                 modifier = Modifier.width(118.dp),
-                cardModifier = Modifier.returnSpot("collection:$title:${item.ratingKey}").glideIntoView(rowState, i),
+                cardModifier = (if (i == 0 && first != null) Modifier.focusRequester(first) else Modifier)
+                    .returnSpot("collection:$title:${item.ratingKey}").glideIntoView(rowState, i),
             )
         }
     }

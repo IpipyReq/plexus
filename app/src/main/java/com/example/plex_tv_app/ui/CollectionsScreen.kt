@@ -219,7 +219,6 @@ fun CollectionsScreen(
                         CollectionCard(
                             api = api,
                             collection = collection,
-                            showKind = memory.filter == CollectionFilter.All && !group.isMixed,
                             detailOverride = group.mixedDetail,
                             onClick = { onOpen(collection) },
                             cardModifier = (if (i == startIndex) Modifier.focusRequester(first).focusRequester(gridEntry) else Modifier)
@@ -246,7 +245,6 @@ fun CollectionsScreen(
 internal fun CollectionCard(
     api: PlexServerApi,
     collection: PlexCollection,
-    showKind: Boolean,
     onClick: () -> Unit,
     cardModifier: Modifier,
     detailOverride: String? = null,
@@ -289,7 +287,7 @@ internal fun CollectionCard(
             val noun = if (collection.isTv) (if (n == 1) "show" else "shows") else (if (n == 1) "movie" else "movies")
             "$n $noun"
         }
-        val detail = detailOverride ?: listOfNotNull(count, collection.libraryTitle.takeIf { showKind }).joinToString("  ")
+        val detail = detailOverride ?: count.orEmpty()
         if (detail.isNotBlank() && textMode == CardText.Full) {
             Text(
                 detail,

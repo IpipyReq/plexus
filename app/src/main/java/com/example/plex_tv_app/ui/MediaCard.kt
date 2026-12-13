@@ -222,6 +222,7 @@ private fun cardSubtitle(item: PlexItem, standalone: Boolean): String? = when (i
         item.duration?.let { "${it / 60_000} min" }
     }
     "season" -> if (standalone) item.title else item.leafCount?.let { "$it episodes" }
+    "movie" -> listOfNotNull(item.year?.toString(), item.editionTitle).joinToString(" · ").ifBlank { null }
     else -> item.year?.toString()
 }
 

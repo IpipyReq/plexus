@@ -39,6 +39,7 @@ data class PlexItem(
     val subtype: String? = null, // collections: what they hold, "movie" or "show"
     val quality: String? = null, // the best version's resolution, e.g. "4K", "1080p" (movies/episodes)
     val audio: String? = null, // that version's sound, e.g. "Dolby Digital+ 5.1", "AAC Stereo"
+    val editionTitle: String? = null, // movies kept as an edition, e.g. "Extended Edition"
 ) {
     /** Fully watched: a watched movie/episode, or a show/season with every episode watched. */
     val isWatched: Boolean
@@ -921,6 +922,7 @@ class PlexServerApi(
         addedAt = o.longOrNull("addedAt"),
         subtype = o.stringOrNull("subtype"),
         quality = qualityOf(o),
+        editionTitle = o.stringOrNull("editionTitle"),
         audio = (o.optJSONArray("Media") ?: JSONArray()).objects().maxByOrNull { mediaHeight(it) ?: 0 }?.let(::audioName),
     )
 
@@ -957,7 +959,9 @@ class PlexServerApi(
             null -> null
             1 -> "Mono"
             2 -> "Stereo"
+            3 -> "2.1"
             6 -> "5.1"
+            7 -> "6.1"
             8 -> "7.1"
             else -> "$ch ch"
         }

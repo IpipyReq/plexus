@@ -364,12 +364,18 @@ fun Shell(
 
     // The player, full screen over everything while something is playing.
     var playing by remember { mutableStateOf<PlayRequest?>(null) }
+    // What was highlighted when playback started (an episode, a Play button...), for when it ends.
+    // Kept apart from returnFocus, which the page's first button takes over as the player closes.
+    val playedFrom = remember { arrayOfNulls<FocusRequester>(1) }
 
     /** Play (or resume) a movie or episode; shows and seasons play their next episode. */
     fun play(item: PlexItem, fromStart: Boolean, mediaIndex: Int = 0) {
         scope.launch {
             val target = runCatching { api.playableFor(item) }.getOrNull()
-            if (target == null) toast("Nothing to play in ${item.title}") else playing = PlayRequest(listOf(target), 0, fromStart, mediaIndex)
+            if (target == null) toast("Nothing to play in ${item.title}") else {
+                playedFrom[0] = returnFocus.target
+                playing = PlayRequest(listOf(target), 0, fromStart, mediaIndex)
+            }
         }
     }
 
@@ -377,7 +383,10 @@ fun Shell(
     fun shuffle(items: List<PlexItem>) {
         scope.launch {
             val queue = items.mapNotNull { runCatching { api.playableFor(it) }.getOrNull() }
-            if (queue.isNotEmpty()) playing = PlayRequest(queue, 0, fromStart = true)
+            if (queue.isNotEmpty()) {
+                playedFrom[0] = returnFocus.target
+                playing = PlayRequest(queue, 0, fromStart = true)
+            }
         }
     }
 
@@ -655,9 +664,12 @@ fun Shell(
                     api.clearCache()
                     reloadToken++
                     // And put focus back on whatever started playback (Play button, episode...).
+                    val from = playedFrom[0] ?: returnFocus.target
                     scope.launch {
-                        withFrameNanos { }
-                        returnFocus.target?.let { target -> runCatching { target.requestFocus() } }
+                        repeat(4) {
+                            withFrameNanos { }
+                            if (from != null && runCatching { from.requestFocus() }.let { it.isSuccess && (it.getOrNull() as Any?) != false }) return@launch
+                        }
                     }
                 })
             }

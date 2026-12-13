@@ -546,7 +546,6 @@ private fun CollectionsTab(
             CollectionCard(
                 api = api,
                 collection = collection,
-                showKind = false,
                 onClick = { onOpenCollection(collection) },
                 cardModifier = mod.onFocusChanged { if (it.isFocused) memory.collections.focusedKey = collection.ratingKey },
             )
