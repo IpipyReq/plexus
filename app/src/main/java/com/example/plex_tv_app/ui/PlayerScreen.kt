@@ -581,6 +581,8 @@ fun PlayerScreen(api: PlexServerApi, request: PlayRequest, onExit: () -> Unit) {
         else -> null
     }
     fun skip() {
+        scrubCommit[0]?.cancel()
+        scrubTarget = null
         when {
             intro != null -> player.seekTo(intro.endMs)
             credits != null -> finished()
@@ -678,7 +680,7 @@ fun PlayerScreen(api: PlexServerApi, request: PlayRequest, onExit: () -> Unit) {
                         if (held > 0) return@onPreviewKeyEvent true
                         when {
                             upNext != null -> upNext?.let { playItem(it, true) }
-                            skipLabel != null && !controlsVisible -> skip()
+                            skipLabel != null && player.playWhenReady && (code == AndroidKeyEvent.KEYCODE_DPAD_CENTER || code == AndroidKeyEvent.KEYCODE_ENTER) -> skip()
                             player.isPlaying -> player.pause()
                             else -> player.play()
                         }
