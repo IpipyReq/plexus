@@ -553,6 +553,7 @@ fun PlayerScreen(api: PlexServerApi, request: PlayRequest, onExit: () -> Unit) {
     // Intro and credits: skip button or automatic skip, per Settings → Playback.
     val intro = info?.markers?.firstOrNull { it.type == "intro" && position in it.startMs until it.endMs }
     val credits = info?.markers?.firstOrNull { it.type == "credits" && position in it.startMs until it.endMs }
+    var skipDeselected by remember(intro?.startMs, credits?.startMs) { mutableStateOf(false) }
     LaunchedEffect(intro?.startMs) {
         if (intro != null && settings.skipIntro == SkipMode.Auto && skippedIntroFor != item.ratingKey) {
             skippedIntroFor = item.ratingKey
@@ -680,7 +681,7 @@ fun PlayerScreen(api: PlexServerApi, request: PlayRequest, onExit: () -> Unit) {
                         if (held > 0) return@onPreviewKeyEvent true
                         when {
                             upNext != null -> upNext?.let { playItem(it, true) }
-                            skipLabel != null && player.playWhenReady && (code == AndroidKeyEvent.KEYCODE_DPAD_CENTER || code == AndroidKeyEvent.KEYCODE_ENTER) -> skip()
+                            skipLabel != null && !skipDeselected && player.playWhenReady && (code == AndroidKeyEvent.KEYCODE_DPAD_CENTER || code == AndroidKeyEvent.KEYCODE_ENTER) -> skip()
                             player.isPlaying -> player.pause()
                             else -> player.play()
                         }
@@ -697,7 +698,17 @@ fun PlayerScreen(api: PlexServerApi, request: PlayRequest, onExit: () -> Unit) {
                         seekBy(30_000L * (1 + held / 8))
                         true
                     }
-                    AndroidKeyEvent.KEYCODE_DPAD_UP -> { showControls(); true }
+                    AndroidKeyEvent.KEYCODE_DPAD_UP -> {
+                        skipDeselected = false
+                        showControls()
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_DOWN
+                        if skipLabel != null && upNext == null && !skipDeselected -> {
+                        if (held == 0) skipDeselected = true
+                        showControls()
+                        true
+                    }
                     AndroidKeyEvent.KEYCODE_DPAD_DOWN, AndroidKeyEvent.KEYCODE_MENU, AndroidKeyEvent.KEYCODE_SETTINGS -> {
                         if (held == 0 && upNext == null && info != null) menuPage = PlayerMenuPage.Main
                         showControls()
@@ -778,7 +789,7 @@ fun PlayerScreen(api: PlexServerApi, request: PlayRequest, onExit: () -> Unit) {
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(Bone)
+                    .background(if (skipDeselected) Bone.copy(alpha = 0.4f) else Bone)
                     .padding(horizontal = 22.dp, vertical = 11.dp),
             )
         }
